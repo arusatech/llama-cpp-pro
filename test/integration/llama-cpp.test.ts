@@ -256,6 +256,65 @@ describe('LlamaCpp Integration Tests', () => {
     }, TEST_CONFIG.timeouts.embedding);
   });
 
+  describe('Retrieval Ranking', () => {
+    // Fixed query and document pairs. Both checks need a model that produces
+    // embeddings; the rerank check additionally needs a rank-pooling model.
+    const query = 'How do I reset my account password?';
+    const relevantDocument =
+      'To reset your account password, open Settings, go to Security, and select Reset password.';
+    const unrelatedDocument =
+      'The weather in the mountains is cold and windy through most of January.';
+
+    const cosineSimilarity = (a: number[], b: number[]): number => {
+      let dot = 0;
+      let normA = 0;
+      let normB = 0;
+
+      for (let i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        normA += a[i] * a[i];
+        normB += b[i] * b[i];
+      }
+
+      return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+    };
+
+    test('should rank the relevant document first with embeddings', async () => {
+      const queryEmbedding = (await context.embedding(query)).embedding;
+      const relevantEmbedding = (await context.embedding(relevantDocument))
+        .embedding;
+      const unrelatedEmbedding = (await context.embedding(unrelatedDocument))
+        .embedding;
+
+      expect(relevantEmbedding.length).toBe(queryEmbedding.length);
+      expect(unrelatedEmbedding.length).toBe(queryEmbedding.length);
+
+      const relevantScore = cosineSimilarity(queryEmbedding, relevantEmbedding);
+      const unrelatedScore = cosineSimilarity(
+        queryEmbedding,
+        unrelatedEmbedding,
+      );
+
+      console.log('Embedding similarity:', { relevantScore, unrelatedScore });
+
+      expect(relevantScore).toBeGreaterThan(unrelatedScore);
+    }, TEST_CONFIG.timeouts.embedding);
+
+    test('should rank the relevant document first with rerank', async () => {
+      // The unrelated document comes first in the input, so a relevant
+      // document ranked first cannot be an echo of the input order.
+      const results = await context.rerank(query, [
+        unrelatedDocument,
+        relevantDocument,
+      ]);
+
+      expect(results).toHaveLength(2);
+      expect(results[0].index).toBe(1);
+      expect(results[0].document).toBe(relevantDocument);
+      expect(results[0].score).toBeGreaterThan(results[1].score);
+    }, TEST_CONFIG.timeouts.embedding);
+  });
+
   describe('Session Management', () => {
     test('should save and load session', async () => {
       const sessionPath = '/tmp/test-session.json';
